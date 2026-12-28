@@ -1,0 +1,148 @@
+name: Future Vault Bot (Strict Vault-Only & Auto-Fix)
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  process-capsule:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Strict Validation & Auto-Fix Subfolder
+        id: vault_bot
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - << 'EOF'
+          import os, shutil, subprocess, datetime
+
+          author = os.environ["PR_AUTHOR"]
+          base_sha = os.environ["BASE_SHA"]
+          year = str(datetime.datetime.utcnow().year)
+          first_char = author[0].lower()
+          first_folder = first_char if first_char.isalpha() else "0-9"
+          expected_prefix = f"vault/{year}/{first_folder}/{author}/"
+
+          diff_all = subprocess.check_output(
+              ["git", "diff", "--name-status", base_sha, "HEAD"]
+          ).decode().splitlines()
+
+          errors = []
+          total_size = 0
+          files_to_check = []
+
+          for line in diff_all:
+              parts = line.split("\t")
+              status = parts[0]
+              filepath = parts[-1]
+
+              # 1. Blokir total jika menyentuh folder root atau apa pun di luar vault/
+              if not filepath.startswith("vault/"):
+                  errors.append(f"❌ Root and non-vault files cannot be added, modified, or deleted (`{filepath}`).")
+                  continue
+
+              # 2. Blokir jika menyentuh folder tahun lain atau folder user lain
+              if not filepath.startswith(expected_prefix):
+                  errors.append(f"❌ You can only add or edit files inside your own capsule: `{expected_prefix}<repo-name>/` (found `{filepath}`).")
+                  continue
+
+              if status in ["A", "M"] and os.path.exists(filepath):
+                  total_size += os.path.getsize(filepath)
+                  files_to_check.append(filepath)
+
+          # 3. Cek batas ukuran total maksimal 100 KB
+          if total_size > 102400:
+              errors.append(f"❌ Total size ({total_size // 1024} KB) exceeds the **100 KB** limit.")
+
+          # 4. Auto-fix jika user sudah di dalam vault/<year>/<first-letter>/<username>/ tapi lupa bikin subfolder <repo-name>/
+          moved = []
+          if not errors:
+              for f in files_to_check:
+                  parts = f.split("/")
+                  # Format wajib: vault / year / first-letter / username / repo-name / filename (minimal 6 bagian)
+                  if len(parts) < 6:
+                      filename = parts[-1]
+                      new_path = f"{expected_prefix}time-capsule/{filename}"
+                      os.makedirs(os.path.dirname(new_path), exist_ok=True)
+                      shutil.move(f, new_path)
+                      moved.append(f"`{f}` ➡️ `{new_path}`")
+
+              for root, dirs, files in os.walk(".", topdown=False):
+                  if ".git" in root:
+                      continue
+                  if not os.listdir(root) and root != ".":
+                      os.rmdir(root)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"valid={'false' if errors else 'true'}\n")
+              out.write(f"fixed={'true' if moved else 'false'}\n")
+          with open("bot_report.txt", "w") as report:
+              if errors:
+                  report.write("\n".join(errors))
+              elif moved:
+                  report.write("\n".join(moved))
+              else:
+                  report.write("All paths and rules look great!")
+          EOF
+
+      - name: Commit & Push Auto-Fixed Subfolder
+        if: steps.vault_bot.outputs.valid == 'true' && steps.vault_bot.outputs.fixed == 'true'
+        run: |
+          git config user.name "FutureVault-Bot[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add -A
+          git commit -m "🤖 Auto-organize subfolder for @${{ github.event.pull_request.user.login }}"
+          git push
+
+      - name: Comment & Auto-Merge Valid PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('bot_report.txt', 'utf8');
+            const isValid = '${{ steps.vault_bot.outputs.valid }}' === 'true';
+            const isFixed = '${{ steps.vault_bot.outputs.fixed }}' === 'true';
+
+            if (!isValid) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: `🚫 **Future Vault Bot** rejected this Pull Request because it violates vault boundaries:\n\n${report}\n\nPlease make sure you only place files inside \`vault/${new Date().getUTCFullYear()}/<first-letter>/${context.payload.pull_request.user.login}/<repo-name>/\`.`
+              });
+              core.setFailed("PR violated vault boundary rules.");
+              return;
+            }
+
+            let msg = `✅ **Welcome to the Future Vault, @${context.payload.pull_request.user.login}!** Your time capsule is valid and has been merged into history. ⏳\n\n`;
+            if (isFixed) {
+              msg += `🤖 *Note: The bot placed your file(s) inside a default repository subfolder:*\n${report}`;
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: msg
+            });
+
+            await github.rest.pulls.merge({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              merge_method: 'merge'
+            });
