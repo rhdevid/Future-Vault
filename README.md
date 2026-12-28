@@ -1,6 +1,6 @@
 # ⏳ Future Vault — A Living Digital Time Capsule for Developers
 
-[![Contributors](github/contributors/rhdevid/Future-Vault?style=flat-square)](https://github.com)
+[![Contributors](github/contributors/rhdevid/Future-Vault?style=flat-square)](https://github.com/rhdevid/Future-Vault/graphs/contributors)
 [![Pull Requests](https://shields.io)](https://github.com)
 [![Top Language](https://shields.io)](https://github.com)
 [![License: MIT](https://shields.io)](LICENSE)
