@@ -1,11 +1,14 @@
 # ⏳ Future Vault — A Living Digital Time Capsule for Developers
 
-[![Contributors](github/contributors/rhdevid/Future-Vault?style=flat-square)](https://github.com/rhdevid/Future-Vault/graphs/contributors)
+<div align="center">
+    
+![GitHub contributors](https://img.shields.io/github/contributors/rhdevid/Future-Vault)
 ![GitHub Pull Requests](https://img.shields.io/github/issues-pr/rhdevid/Future-Vault)
 ![GitHub top language](https://img.shields.io/github/languages/top/rhdevid/Future-Vault)
 ![GitHub License](https://img.shields.io/github/license/rhdevid/Future-Vault)
 [![Notes: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)]([https://creativecommons.org](https://creativecommons.org/publicdomain/zero/1.0/))
-
+    
+</div>
 
 > *"Years from now, when holographic keyboards, quantum compilers, or neural interfaces replace today's screens, may future generations open this archive and see how humanity built the digital world—one line of code at a time."*
 
