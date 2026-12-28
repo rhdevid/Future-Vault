@@ -1,4 +1,4 @@
-name: Future Vault Bot (Strict Vault-Only & Auto-Fix)
+name: Future Vault Bot (Strict Vault-Only & Auto-Fix Path)
 
 on:
   pull_request_target:
@@ -21,7 +21,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
-      - name: Strict Validation & Auto-Fix Subfolder
+      - name: Strict Validation & Auto-Fix Username/Initial Path
         id: vault_bot
         env:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -55,9 +55,10 @@ jobs:
                   errors.append(f"❌ Root and non-vault files cannot be added, modified, or deleted (`{filepath}`).")
                   continue
 
-              # 2. Blokir jika menyentuh folder tahun lain atau folder user lain
-              if not filepath.startswith(expected_prefix):
-                  errors.append(f"❌ You can only add or edit files inside your own capsule: `{expected_prefix}<repo-name>/` (found `{filepath}`).")
+              # 2. Cek apakah mencoba mengedit/menghapus folder milik user lain yang sudah ada
+              path_parts = filepath.split("/")
+              if status in ["M", "D", "R"] and not filepath.startswith(expected_prefix):
+                  errors.append(f"❌ You cannot modify or delete existing files outside `{expected_prefix}` (`{filepath}`).")
                   continue
 
               if status in ["A", "M"] and os.path.exists(filepath):
@@ -68,19 +69,34 @@ jobs:
           if total_size > 102400:
               errors.append(f"❌ Total size ({total_size // 1024} KB) exceeds the **100 KB** limit.")
 
-          # 4. Auto-fix jika user sudah di dalam vault/<year>/<first-letter>/<username>/ tapi lupa bikin subfolder <repo-name>/
+          # 4. Auto-fix awalan huruf username, tahun, username, dan subfolder <repo-name>
           moved = []
           if not errors:
               for f in files_to_check:
                   parts = f.split("/")
                   # Format wajib: vault / year / first-letter / username / repo-name / filename (minimal 6 bagian)
-                  if len(parts) < 6:
+                  if not (f.startswith(expected_prefix) and len(parts) >= 6):
                       filename = parts[-1]
-                      new_path = f"{expected_prefix}time-capsule/{filename}"
-                      os.makedirs(os.path.dirname(new_path), exist_ok=True)
-                      shutil.move(f, new_path)
-                      moved.append(f"`{f}` ➡️ `{new_path}`")
+                      # Ambil nama subfolder proyek jika user sudah membuatnya, jika belum pakai 'time-capsule'
+                      ignore_names = {"vault", year, first_folder, first_char.upper(), author, author.lower()}
+                      repo_folder = "time-capsule"
+                      if len(parts) >= 3 and parts[-2] not in ignore_names:
+                          repo_folder = parts[-2]
 
+                      # Pertahankan struktur subfolder dalam jika ada (misal src/main.py)
+                      sub_internal = filename
+                      if f.startswith(expected_prefix) and len(parts) == 5:
+                          sub_internal = f"{repo_folder}/{filename}"
+                          new_path = f"{expected_prefix}{sub_internal}"
+                      else:
+                          new_path = f"{expected_prefix}{repo_folder}/{filename}"
+
+                      if f != new_path:
+                          os.makedirs(os.path.dirname(new_path), exist_ok=True)
+                          shutil.move(f, new_path)
+                          moved.append(f"`{f}` ➡️ `{new_path}`")
+
+              # Bersihkan folder kosong sisa pemindahan
               for root, dirs, files in os.walk(".", topdown=False):
                   if ".git" in root:
                       continue
@@ -99,13 +115,13 @@ jobs:
                   report.write("All paths and rules look great!")
           EOF
 
-      - name: Commit & Push Auto-Fixed Subfolder
+      - name: Commit & Push Auto-Fixed Paths
         if: steps.vault_bot.outputs.valid == 'true' && steps.vault_bot.outputs.fixed == 'true'
         run: |
           git config user.name "FutureVault-Bot[bot]"
           git config user.email "github-actions[bot]@https://github.com"
           git add -A
-          git commit -m "🤖 Auto-organize subfolder for @${{ github.event.pull_request.user.login }}"
+          git commit -m "🤖 Auto-fix vault path & initial letter for @${{ github.event.pull_request.user.login }}"
           git push
 
       - name: Comment & Auto-Merge Valid PR
@@ -122,15 +138,15 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
-                body: `🚫 **Future Vault Bot** rejected this Pull Request because it violates vault boundaries:\n\n${report}\n\nPlease make sure you only place files inside \`vault/${new Date().getUTCFullYear()}/<first-letter>/${context.payload.pull_request.user.login}/<repo-name>/\`.`
+                body: `🚫 **Future Vault Bot** rejected this Pull Request:\n\n${report}\n\nPlease make sure you only place new files inside \`vault/\` (target: \`vault/${new Date().getUTCFullYear()}/<first-letter>/${context.payload.pull_request.user.login}/<repo-name>/\`).`
               });
-              core.setFailed("PR violated vault boundary rules.");
+              core.setFailed("PR violated vault rules.");
               return;
             }
 
             let msg = `✅ **Welcome to the Future Vault, @${context.payload.pull_request.user.login}!** Your time capsule is valid and has been merged into history. ⏳\n\n`;
             if (isFixed) {
-              msg += `🤖 *Note: The bot placed your file(s) inside a default repository subfolder:*\n${report}`;
+              msg += `🤖 *Note: The bot automatically corrected your vault path (year / initial letter / username / repo):*\n${report}`;
             }
 
             await github.rest.issues.createComment({
