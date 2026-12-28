@@ -1,0 +1,59 @@
+name: New Year Vault & Initial Folders Generator
+
+on:
+  schedule:
+    # Jalan otomatis setiap 1 Januari pukul 00:00 UTC
+    - cron: '0 0 1 1 *'
+  workflow_dispatch: # Bisa juga kamu klik Run workflow manual kapan saja dari tab Actions!
+
+permissions:
+  contents: write
+
+jobs:
+  create-new-year-vault:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create New Year Folder & Initial Letter Directories (a-z, 0-9)
+        id: newyear
+        run: |
+          YEAR=$(date -u +%Y)
+          TARGET_DIR="vault/$YEAR"
+          README_FILE="$TARGET_DIR/README.md"
+
+          if [ ! -d "$TARGET_DIR" ]; then
+            mkdir -p "$TARGET_DIR/0-9"
+            touch "$TARGET_DIR/0-9/.gitkeep"
+
+            for letter in {a..z}; do
+              mkdir -p "$TARGET_DIR/$letter"
+              touch "$TARGET_DIR/$letter/.gitkeep"
+            done
+
+            cat << EOF > "$README_FILE"
+          # ⏳ Future Vault — Archive of $YEAR
+
+          Welcome to the **$YEAR** time capsule directory!
+
+          All initial-letter shelves (\`a\`–\`z\` and \`0-9\`) are ready. Place your files inside:
+          \`vault/$YEAR/<first-letter>/<your-github-username>/<repo-name>/\`
+
+          *Automatically initialized by Future Vault Bot on January 1, $YEAR.*
+          EOF
+
+            echo "created=true" >> $GITHUB_OUTPUT
+            echo "year=$YEAR" >> $GITHUB_OUTPUT
+          else
+            echo "created=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Commit & Push New Year Archive
+        if: steps.newyear.outputs.created == 'true'
+        run: |
+          git config user.name "FutureVault-Bot[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add .
+          git commit -m "🎆 Happy New Year ${{ steps.newyear.outputs.year }}! Initialize vault/${{ steps.newyear.outputs.year }} with a-z & 0-9 shelves"
+          git push
